@@ -33,6 +33,7 @@ LocalSend is a free, open-source app that allows you to securely share files and
   - [Clipboard Setup](#clipboard-setup)
   - [Privacy and Current Limits](#privacy-and-current-limits)
   - [Fork Builds and Updates](#fork-builds-and-updates)
+  - [Syncing with Upstream](#syncing-with-upstream)
 - [Sponsors](#sponsors)
 - [Screenshots](#screenshots)
 - [Download](#download)
@@ -131,6 +132,10 @@ fvm flutter build apk --debug --target-platform android-arm64
 Use **Settings > Check for updates** to check this fork's GitHub Releases. Downloads require GitHub's SHA-256 digest and exact size verification; installation requires a separate **Open installer** action. Automatic startup checks can be turned off in Settings. The current release workflow produces Windows installers and Android APKs only. Previously added Linux/macOS updater paths are retained for potential future use and are not validated release targets.
 
 See the [updater and GitHub Actions guide](support/updater/README.md) for release asset names, signing secrets and the **Fork release draft** workflow. Linux and macOS builds are excluded from the fork release workflow; support may be reconsidered in the future. Android release APKs cannot update this separate debug package. The store/package-manager links below install upstream LocalSend, not this fork. Debug builds do not carry upstream release-signing guarantees.
+
+### Syncing with Upstream
+
+This fork merges upstream LocalSend release tags into `main` (currently based on upstream `v1.19.0`). See the [upstream sync guide](support/upstream_sync/README.md) for the procedure, conflict rules, fork hotspots and the sync log.
 
 ## Sponsors
 
