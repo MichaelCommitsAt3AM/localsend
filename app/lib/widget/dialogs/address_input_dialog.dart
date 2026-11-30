@@ -108,8 +108,10 @@ class _AddressInputDialogState extends State<AddressInputDialog> with Refena {
     }
 
     if (foundDevice != null) {
-      // Share the confirmed endpoint with nearby discovery and clipboard address recovery.
-      ref.redux(parentIsolateProvider).dispatch(IsolateDiscoveryAddDeviceAction(device: foundDevice!));
+      // Share the endpoint with nearby discovery and clipboard address recovery.
+      // Upstream's store has no "add" for a device we dialed ourselves; observeInbound
+      // stores it and the background dial-back marks the channel reachable.
+      ref.redux(parentIsolateProvider).dispatch(IsolateDiscoveryObserveInboundAction(device: foundDevice!));
       ref.redux(lastDevicesProvider).dispatch(AddLastDeviceAction(foundDevice!));
       context.pop(foundDevice);
     } else {
