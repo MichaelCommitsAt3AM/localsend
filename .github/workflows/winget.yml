@@ -11,6 +11,8 @@ on:
 
 jobs:
   publish:
+    # Fork guard: WinGet's LocalSend.LocalSend package belongs to upstream; never submit fork builds to it.
+    if: github.repository == 'localsend/localsend'
     runs-on: ubuntu-latest
     steps:
       - name: Publish LocalSend
