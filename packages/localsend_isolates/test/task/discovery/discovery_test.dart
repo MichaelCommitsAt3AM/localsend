@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/device_info_result.dart';
+import 'package:localsend_isolates/model/discovery_event.dart';
 import 'package:localsend_isolates/model/dto/multicast_dto.dart';
 import 'package:localsend_isolates/model/stored_security_context.dart';
 import 'package:localsend_isolates/rust/api/discovery.dart';
@@ -16,7 +17,7 @@ void main() {
   late RefenaContainer container;
   late _DiscoveryApi api;
   late DiscoveryService service;
-  late StreamSubscription<Device> subscription;
+  late StreamSubscription<DiscoveryEvent> subscription;
 
   setUpAll(() {
     api = _DiscoveryApi();
@@ -142,13 +143,13 @@ class _DiscoveryApi implements RustLibApi {
 }
 
 class _Discovery implements RsDiscovery {
-  final events = StreamController<RsStoredDevice>();
+  final events = StreamController<RsDiscoveryEvent>();
   bool stopped = false;
   int scans = 0;
   int subnetScans = 0;
 
   @override
-  Stream<RsStoredDevice> listen() => events.stream;
+  Stream<RsDiscoveryEvent> listen() => events.stream;
   @override
   Future<String?> multicastError() async => null;
   @override
