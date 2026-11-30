@@ -1,3 +1,10 @@
+## 1.1.0 (2026-11-30)
+
+LocalSend AutoSync 1.1.0 is based on upstream LocalSend 1.19.0. Its changes are listed under 1.19.0 below.
+
+- feat: update to upstream LocalSend 1.19.0
+- feat: keep a persistent connection log for diagnosing clipboard sync, without clipboard contents
+
 ## 1.19.0 (2026-11-23)
 
 - feat: make sending checksums opt-in (@Tienisto)
