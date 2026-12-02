@@ -42,14 +42,35 @@ void main() {
     expect(lines, [for (var i = 0; i < 50; i++) 'line $i']);
   });
 
-  test('a write failure is swallowed and later writes still succeed', () async {
-    final file = File('${directory.path}/missing/connection.log');
+  test('a missing log folder is created on the first write', () async {
+    final file = File('${directory.path}/missing/logs/connection.log');
     final log = ConnectionLogFile(file);
-    await log.append('lost');
-    await file.parent.create();
     await log.append('kept');
 
     expect(await file.readAsString(), 'kept\n');
+  });
+
+  test('a write failure is swallowed and the next write records the lost lines', () async {
+    final file = File('${directory.path}/connection.log');
+    // A folder in place of the file makes every write fail.
+    final blocker = await Directory(file.path).create();
+    final log = ConnectionLogFile(file);
+    await log.append('lost 1');
+    await log.append('lost 2');
+    expect(log.lastError, isNotNull);
+
+    await blocker.delete();
+    await log.append('kept');
+
+    final lines = await file.readAsLines();
+    expect(lines, hasLength(2));
+    expect(lines[0], contains('WARNING [ConnectionLog] 2 line(s) could not be written | error: '));
+    expect(lines[1], 'kept');
+    expect(log.lastError, isNull);
+
+    // The note is written once, not repeated on later writes.
+    await log.append('next');
+    expect(await file.readAsLines(), [...lines, 'next']);
   });
 
   test('repeat filter drops identical messages within the window only', () {

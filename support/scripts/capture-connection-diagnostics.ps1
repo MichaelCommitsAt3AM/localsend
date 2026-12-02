@@ -40,6 +40,7 @@ foreach ($name in 'connection.log', 'connection.log.1') {
 }
 Get-ChildItem $env:APPDATA -Recurse -Depth 4 -Filter 'connection.log*' -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq 'logs' } |
-    ForEach-Object { Copy-Item $_.FullName (Join-Path $OutputDirectory "pc-$($_.Name)") }
+    # %APPDATA%\LocalSend\logs after v1.1.0, %APPDATA%\Tien Do Nam\LocalSend\logs up to it: keep both apart.
+    ForEach-Object { Copy-Item $_.FullName (Join-Path $OutputDirectory "pc-$($_.Directory.Parent.Parent.Name)-$($_.Directory.Parent.Name)-$($_.Name)") }
 Write-Output "Diagnostics saved to $OutputDirectory"
 
