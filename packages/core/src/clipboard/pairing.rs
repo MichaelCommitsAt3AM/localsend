@@ -158,6 +158,19 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+/// Orders candidate pairing addresses: the local network first, overlay and
+/// carrier-grade NAT ranges (Tailscale and similar VPNs) last. An overlay
+/// address works only while the VPN is up on both devices, so saving it would
+/// break clipboard sync whenever it is off, even on a shared LAN.
+pub(crate) fn address_rank(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(v4) if v4.is_private() => 0,
+        IpAddr::V4(v4) if v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64 => 2,
+        IpAddr::V6(v6) if (v6.segments()[0] & 0xFE00) == 0xFC00 => 2,
+        _ => 1,
+    }
+}
+
 fn valid_address(ip: IpAddr) -> anyhow::Result<()> {
     anyhow::ensure!(
         ip.is_ipv4()
@@ -425,11 +438,14 @@ impl Session {
             invite.as_ref().map(|i| i.fingerprint.as_str()),
         )?;
         let addresses = if let Some(invite) = &invite {
-            invite
+            let mut addresses = invite
                 .addresses
                 .iter()
                 .map(|ip| Ok(SocketAddr::new(ip.parse()?, invite.port)))
-                .collect::<anyhow::Result<Vec<_>>>()?
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            // The address that answers first is the one saved for the pairing.
+            addresses.sort_by_key(|address| address_rank(address.ip()));
+            addresses
         } else {
             let address = address.ok_or_else(|| anyhow::anyhow!("Missing pairing address"))?;
             valid_address(address.ip())?;
@@ -640,6 +656,32 @@ async fn authenticate_code(
 mod tests {
     use super::*;
     use crate::crypto::cert::{generate_self_signed, SelfSignedCert};
+
+    #[test]
+    fn lan_addresses_are_tried_before_overlay_ones() {
+        let mut addresses: Vec<IpAddr> = [
+            "100.117.117.19",
+            "203.0.113.5",
+            "192.168.100.128",
+            "10.0.0.2",
+            "fd7a:115c::1",
+        ]
+        .iter()
+        .map(|a| a.parse().unwrap())
+        .collect();
+        addresses.sort_by_key(|ip| address_rank(*ip));
+        let ordered: Vec<String> = addresses.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            ordered,
+            [
+                "192.168.100.128",
+                "10.0.0.2",
+                "203.0.113.5",
+                "100.117.117.19",
+                "fd7a:115c::1"
+            ]
+        );
+    }
 
     async fn host(cert: &SelfSignedCert) -> Session {
         Session::host(

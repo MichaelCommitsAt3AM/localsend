@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/util/clipboard_peer_probe.dart';
@@ -17,6 +19,37 @@ final _log = Logger('ClipboardSync');
 String _short(String fingerprint) => fingerprint.length > 8 ? fingerprint.substring(0, 8) : fingerprint;
 String _describePeers(Iterable<ClipboardPeer> peers) =>
     peers.map((p) => '${_short(p.fingerprint)}@${p.address}${p.pending ? ' (pending)' : ''}').join(', ');
+
+/// Orders this device's addresses for pairing: the local network first,
+/// carrier-grade NAT / overlay ranges (Tailscale and similar VPNs) last. The
+/// address that answers first is the one a pairing saves, and an overlay
+/// address only works while the VPN is up on both devices.
+@visibleForTesting
+List<String> rankPairingAddresses(Iterable<String> addresses) {
+  int rank(String address) {
+    final ip = InternetAddress.tryParse(address);
+    if (ip == null || ip.type != InternetAddressType.IPv4) return 1;
+    final [a, b, ...] = ip.rawAddress;
+    if (a == 10 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168)) return 0;
+    if (a == 100 && b >= 64 && b < 128) return 2;
+    return 1;
+  }
+
+  final unique = addresses.toSet().toList();
+  return [for (var r = 0; r <= 2; r++) ...unique.where((address) => rank(address) == r)];
+}
+
+Future<List<String>> _localPairingAddresses() async {
+  final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
+  return rankPairingAddresses(interfaces.expand((i) => i.addresses).map((a) => a.address).where((a) => !a.startsWith('169.254.')));
+}
+
+/// Pairing a new device would exceed [ClipboardSyncController.maxPeers].
+class ClipboardPeerLimitReached implements Exception {
+  @override
+  String toString() => 'Clipboard peer limit reached';
+}
+
 final clipboardSyncProvider = NotifierProvider<ClipboardSyncController, ClipboardSyncState>(
   (ref) => ClipboardSyncController(),
   debugLabel: 'ClipboardSync',
@@ -78,6 +111,12 @@ class ClipboardSyncState {
   final String pairingCode;
   final List<ClipboardPeer> peers;
 
+  /// Sharing is paused: no clipboard is sent or applied, pairings stay.
+  final bool paused;
+
+  /// When a timed pause ends; `null` while paused until resumed.
+  final DateTime? pausedUntil;
+
   const ClipboardSyncState({
     this.ready = false,
     this.enabled = false,
@@ -92,6 +131,8 @@ class ClipboardSyncState {
     this.status = 'Disabled',
     this.pairingCode = '',
     this.peers = const [],
+    this.paused = false,
+    this.pausedUntil,
   });
 }
 
@@ -157,6 +198,20 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
   String _pairingDeviceName = 'LocalSend';
   DateTime? _pairingRetryAfter;
   int _pairingScreens = 0;
+  DateTime? _pausedUntil;
+  bool _pausedIndefinitely = false;
+  Timer? _pauseTimer;
+  bool get _paused => _pausedIndefinitely || (_pausedUntil?.isAfter(DateTime.now()) ?? false);
+  Timer? _restartTimer;
+  int _restartAttempts = 0;
+
+  /// The most paired devices; all of them can sync at the same time. Mirrors
+  /// `MAX_PEERS` in the Rust clipboard engine.
+  static const maxPeers = 8;
+
+  /// Whether a device can be paired, or re-paired, without exceeding [maxPeers].
+  bool canPairWith(String fingerprint) => _peers.where((p) => p.fingerprint != fingerprint).length < maxPeers;
+
   void pairingScreenOpened() => _pairingScreens++;
   void pairingScreenClosed() => _pairingScreens--;
 
@@ -168,6 +223,8 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
     _addressTimer?.cancel();
     _connectionTimer?.cancel();
     _networkChangeRetry?.cancel();
+    _pauseTimer?.cancel();
+    _restartTimer?.cancel();
     _pairingDisposed = true;
     _acceptPairingRequests = false;
     _receiverRetry?.cancel();
@@ -192,6 +249,8 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
       status: _runtime != null ? _captureIssue ?? _screenshotIssue ?? status : status,
       pairingCode: _pairingCode,
       peers: List.unmodifiable(_peers),
+      paused: _paused,
+      pausedUntil: _pausedIndefinitely ? null : _pausedUntil,
     );
     if (Platform.isAndroid) {
       final names = _peers.where((p) => !p.pending && _connectedPeers.contains(p.fingerprint)).map((p) => _pairingName(p.name)).toList();
@@ -230,14 +289,17 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
         _hasEnabledBefore = json['hasEnabledBefore'] as bool? ?? _enabled;
         _syncImages = json['syncImages'] as bool? ?? false;
         _peers = (json['peers'] as List).map((p) => ClipboardPeer.fromJson(p as Map<String, dynamic>)).toList();
-        if (_peers.length > 8 || !RegExp(r'^[A-F0-9]{64}$').hasMatch(_fingerprint)) {
+        final pausedUntil = json['pausedUntil'] as int?;
+        _pausedIndefinitely = pausedUntil == -1;
+        _pausedUntil = pausedUntil == null || pausedUntil < 0 ? null : DateTime.fromMillisecondsSinceEpoch(pausedUntil);
+        if (_peers.length > maxPeers || !RegExp(r'^[A-F0-9]{64}$').hasMatch(_fingerprint)) {
           throw const FormatException('Invalid clipboard configuration');
         }
       }
-      final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
-      final addresses = interfaces.expand((i) => i.addresses).map((a) => a.address).where((a) => !a.startsWith('169.254.')).toSet().toList();
+      final addresses = await _localPairingAddresses();
       _pairingCode = jsonEncode({'version': 1, 'fingerprint': _fingerprint, 'port': clipboardSyncPort, 'addresses': addresses});
-      _publish(_enabled ? 'Starting' : 'Disabled');
+      _schedulePauseEnd();
+      _publish(_enabled ? (_paused ? 'Paused' : 'Starting') : 'Disabled');
       if (_enabled) await _start();
     } catch (_) {
       _certificate = null;
@@ -259,6 +321,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
         'hasEnabledBefore': _hasEnabledBefore,
         'syncImages': _syncImages,
         'peers': _peers.map((p) => p.toJson()).toList(),
+        'pausedUntil': _pausedIndefinitely ? -1 : _pausedUntil?.millisecondsSinceEpoch,
       }),
     },
   );
@@ -308,6 +371,8 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
         }
       } else {
         _enabled = false;
+        _clearPause();
+        _restartTimer?.cancel();
         await _stop();
         _publish('Disabled');
       }
@@ -322,7 +387,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
   }
 
   Future<void> setPeers(List<ClipboardPeer> peers) async {
-    if (_busy || peers.length > 8 || peers.any((p) => p.fingerprint == _fingerprint)) {
+    if (_busy || peers.length > maxPeers || peers.any((p) => p.fingerprint == _fingerprint)) {
       _log.warning('Peer update rejected: busy=$_busy count=${peers.length}');
       return;
     }
@@ -354,6 +419,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
     if (_refreshingAddresses) return _skipRefresh('a refresh is already running');
     if (_busy) return _skipRefresh('runtime is busy');
     if (!_enabled) return _skipRefresh('sync disabled');
+    if (_paused) return _skipRefresh('sync paused');
     if (_certificate == null) return _skipRefresh('no clipboard identity');
     if (_pairingDisposed) return _skipRefresh('controller disposed');
     final snapshot = _peers;
@@ -434,7 +500,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
     // The idle invitation listener advertises the old addresses; its monitor recreates it.
     final receiver = _receiver;
     if (receiver != null && !_receiverAttached) unawaited(receiver.stop());
-    if (!_enabled) return;
+    if (!_enabled || _paused) return;
     if (_busy || _refreshingAddresses) {
       _networkChangeRetry = Timer(const Duration(seconds: 2), () => unawaited(handleNetworkChange()));
       return;
@@ -454,8 +520,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
 
   Future<void> _refreshPairingCode() async {
     try {
-      final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
-      final addresses = interfaces.expand((i) => i.addresses).map((a) => a.address).where((a) => !a.startsWith('169.254.')).toSet().toList();
+      final addresses = await _localPairingAddresses();
       _pairingCode = jsonEncode({'version': 1, 'fingerprint': _fingerprint, 'port': clipboardSyncPort, 'addresses': addresses});
       _publish(state.status);
     } catch (error) {
@@ -468,7 +533,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
   /// A listener can silently die while the app retains its runtime handle.
   /// Recreate it after a sustained total outage; never disrupt a connected peer.
   Future<void> recoverDisconnected() async {
-    if (_pairingDisposed || _busy || !_enabled || !_connectionWarning || _connected > 0 || _pairingScreens > 0) return;
+    if (_pairingDisposed || _busy || !_enabled || _paused || !_connectionWarning || _connected > 0 || _pairingScreens > 0) return;
     final now = DateTime.now();
     if (_lastAutomaticRecovery != null && now.difference(_lastAutomaticRecovery!) < const Duration(seconds: 90)) return;
     final peer = _peers.where((p) => !p.pending && (p.send || p.receive)).firstOrNull;
@@ -480,7 +545,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
 
   /// Retry a disconnected peer using discovery hints authenticated by its pinned key.
   Future<void> retryPeer(String fingerprint) async {
-    if (_busy || !_enabled || !_peers.any((p) => p.fingerprint == fingerprint && !p.pending) || _connectedPeers.contains(fingerprint)) {
+    if (_busy || !_enabled || _paused || !_peers.any((p) => p.fingerprint == fingerprint && !p.pending) || _connectedPeers.contains(fingerprint)) {
       _log.info('Retry of ${_short(fingerprint)} skipped: busy=$_busy enabled=$_enabled connected=${_connectedPeers.contains(fingerprint)}');
       return;
     }
@@ -498,6 +563,68 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
     } finally {
       _busy = false;
     }
+  }
+
+  /// Stops sending and applying clipboards for [duration], or until [resume]
+  /// when `null`. Pairings and preferences stay; nothing syncs while paused.
+  Future<void> pause([Duration? duration]) async {
+    if (_busy || !_enabled || _certificate == null) return;
+    _busy = true;
+    try {
+      _pausedIndefinitely = duration == null;
+      _pausedUntil = duration == null ? null : DateTime.now().add(duration);
+      _restartTimer?.cancel();
+      _log.info('Sync paused ${duration == null ? 'until resumed' : 'for ${duration.inMinutes} min'}');
+      await _stop();
+      _schedulePauseEnd();
+      _publish('Paused');
+      await _save();
+    } catch (error) {
+      _log.warning('Pause could not be saved', error);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> resume() async {
+    if (!_paused && _pausedUntil == null) return;
+    if (_busy) {
+      // A timed pause ending while busy (e.g. a pairing being saved) retries.
+      _pauseTimer = Timer(const Duration(seconds: 2), () => unawaited(resume()));
+      return;
+    }
+    _busy = true;
+    try {
+      _clearPause();
+      _log.info('Sync resumed');
+      await _save();
+      if (_enabled) {
+        await _start();
+      } else {
+        _publish('Disabled');
+      }
+    } catch (error) {
+      _log.warning('Resume could not be saved', error);
+      _publish('Clipboard configuration could not be saved');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void _clearPause() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _pausedIndefinitely = false;
+    _pausedUntil = null;
+  }
+
+  void _schedulePauseEnd() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    final until = _pausedUntil;
+    if (_pausedIndefinitely || until == null) return;
+    final remaining = until.difference(DateTime.now());
+    _pauseTimer = Timer(remaining.isNegative ? Duration.zero : remaining, () => unawaited(resume()));
   }
 
   Future<void> setSyncImages(bool value) async {
@@ -581,8 +708,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
 
   Future<RsClipboardPairing> _createPairingReceiver() async {
     if (_certificate == null) throw StateError('Clipboard identity unavailable');
-    final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
-    final addresses = interfaces.expand((i) => i.addresses).map((a) => a.address).where((a) => !a.startsWith('169.254.')).toSet().toList();
+    final addresses = await _localPairingAddresses();
     return hostClipboardPairing(
       certificate: _certificate!,
       privateKey: _privateKey!,
@@ -606,7 +732,11 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
           _pairingRetryAfter = DateTime.now().add(const Duration(seconds: 30));
           if (!_receiverAttached) {
             _receiverAttached = true;
-            if (_pairingRequests.hasListener && _pairingScreens == 0) {
+            if (!canPairWith(update.fingerprint)) {
+              // Full: decline before anyone is asked, instead of failing on save.
+              _log.info('Pairing request declined: $maxPeers devices already paired');
+              await receiver.approve(approved: false);
+            } else if (_pairingRequests.hasListener && _pairingScreens == 0) {
               _pairingRequests.add(receiver);
             } else {
               await receiver.approve(approved: false);
@@ -655,8 +785,8 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
     if (_busy || _certificate == null || update.fingerprint == _fingerprint || !RegExp(r'^[A-F0-9]{64}$').hasMatch(update.fingerprint)) {
       throw StateError('Pairing unavailable');
     }
+    if (!canPairWith(update.fingerprint)) throw ClipboardPeerLimitReached();
     final existing = _peers.where((p) => p.fingerprint != update.fingerprint).toList();
-    if (existing.length >= 8) throw StateError('Clipboard peer limit reached');
     final previousPeers = _peers;
     final previousSyncImages = _syncImages;
     final previousEnabledBefore = _hasEnabledBefore;
@@ -700,6 +830,10 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
 
   Future<void> _start() async {
     if (_runtime != null) return;
+    if (_paused) {
+      _publish('Paused');
+      return;
+    }
     try {
       final native = await _methods.invokeMapMethod<String, dynamic>('status');
       if (!_enabled) return;
@@ -849,12 +983,14 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
         final update = await runtime.nextUpdate(after: revision);
         if (_runtime != runtime) return;
         if (update == null) {
-          _log.warning('Runtime update stream ended');
+          _log.warning('Runtime update stream ended; restart scheduled');
           await _stop();
-          _publish('Clipboard runtime stopped; disable and enable sync to restart');
+          _publish('Clipboard runtime stopped; restarting');
+          _scheduleRestart('update stream ended');
           return;
         }
         revision = update.revision;
+        _savePeerAddresses(update.peerAddresses);
         final connectedNow = update.connectedPeers.toSet();
         if (connectedNow.length != _connectedPeers.length || !connectedNow.containsAll(_connectedPeers)) {
           _log.info('Connected peers: ${connectedNow.isEmpty ? 'none' : connectedNow.map(_short).join(', ')}');
@@ -907,10 +1043,71 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
       if (_runtime == runtime) {
         await _stop();
         _connectionWarning = true;
-        _log.warning('Clipboard update stream failed; runtime recovery scheduled', error);
+        _log.warning('Clipboard update stream failed; restart scheduled', error);
         _publish('Clipboard connection stopped unexpectedly');
+        _scheduleRestart('update stream failed');
       }
     }
+  }
+
+  /// A stopped runtime restarts on its own, with backoff, instead of waiting
+  /// for the user to toggle sync or for a foreground health check.
+  void _scheduleRestart(String reason) {
+    if (_pairingDisposed) return;
+    _restartTimer?.cancel();
+    final delay = Duration(seconds: min(300, 5 << min(_restartAttempts, 6)));
+    _restartAttempts++;
+    _restartTimer = Timer(delay, () => unawaited(_restartAfterFailure(reason)));
+  }
+
+  Future<void> _restartAfterFailure(String reason) async {
+    _restartTimer = null;
+    if (_pairingDisposed || !_enabled || _paused || _runtime != null) return;
+    if (_busy) return _scheduleRestart(reason);
+    _log.warning('Restarting clipboard runtime after: $reason (attempt $_restartAttempts)');
+    _busy = true;
+    try {
+      await _start();
+    } finally {
+      _busy = false;
+    }
+    if (_runtime != null) {
+      _restartAttempts = 0;
+    } else if (_enabled && !_paused) {
+      _scheduleRestart(reason);
+    }
+  }
+
+  /// Saves where the runtime last reached each peer, so a restart dials the
+  /// address that works instead of the one from pairing or the last refresh.
+  void _savePeerAddresses(List<RsClipboardPeerAddress> reported) {
+    if (_busy || reported.isEmpty) return;
+    final addresses = {for (final entry in reported) entry.fingerprint: entry.address};
+    var changed = false;
+    final peers = [
+      for (final peer in _peers)
+        switch (addresses[peer.fingerprint]) {
+          final address? when !peer.pending && address != peer.address && address.length <= 128 => () {
+            _log.info('Saving ${_short(peer.fingerprint)} address ${peer.address} -> $address (reached by the runtime)');
+            changed = true;
+            return ClipboardPeer(
+              fingerprint: peer.fingerprint,
+              address: address,
+              send: peer.send,
+              receive: peer.receive,
+              name: peer.name,
+            );
+          }(),
+          _ => peer,
+        },
+    ];
+    if (!changed) return;
+    _peers = peers;
+    unawaited(
+      _save().catchError((Object error) {
+        _log.warning('Peer address could not be saved', error);
+      }),
+    );
   }
 
   // A failed connection cannot prove AP isolation: the peer may simply be

@@ -37,6 +37,9 @@ pub struct Update {
     pub image_png: Option<String>,
     pub origin: Option<String>,
     pub error: Option<String>,
+    /// Where each peer was last reached, for the app to persist: a dialer
+    /// follows the peer's knocks, an acceptor sees where sessions come from.
+    pub peer_addresses: Vec<(String, SocketAddr)>,
 }
 
 struct State {
@@ -45,6 +48,7 @@ struct State {
     active: BTreeMap<String, (u64, CancellationToken)>,
     next_session: u64,
     connected: BTreeSet<String>,
+    addresses: BTreeMap<String, SocketAddr>,
 }
 struct Shared {
     state: Mutex<State>,
@@ -74,24 +78,28 @@ fn wall_ms() -> u64 {
 impl Shared {
     fn update(&self, text: Option<String>, error: Option<String>) {
         if let Ok(state) = self.state.lock() {
-            self.publish(state.connected.iter().cloned().collect(), text, error);
+            self.publish_content(&state, text, None, None, error);
         }
-    }
-    fn publish(&self, connected: Vec<String>, text: Option<String>, error: Option<String>) {
-        self.publish_content(connected, text, None, None, error);
     }
     fn publish_content(
         &self,
-        connected: Vec<String>,
+        state: &State,
         text: Option<String>,
         image: Option<String>,
         origin: Option<String>,
         error: Option<String>,
     ) {
+        let connected: Vec<String> = state.connected.iter().cloned().collect();
+        let addresses: Vec<(String, SocketAddr)> = state
+            .addresses
+            .iter()
+            .map(|(peer, address)| (peer.clone(), *address))
+            .collect();
         self.updates.send_modify(|update| {
             update.revision = update.revision.wrapping_add(1);
             update.connected = connected.len();
             update.connected_peers = connected;
+            update.peer_addresses = addresses;
             // Preserve an unconsumed write across status-only updates.
             if text.is_some() || image.is_some() {
                 update.text = text;
@@ -125,13 +133,7 @@ impl Shared {
             let image = state.engine.latest_image(Instant::now()).map(str::to_owned);
             // Engine mutation and latest-write publication share one lock. A later
             // capture cannot be overwritten by an earlier receive publication.
-            self.publish_content(
-                state.connected.iter().cloned().collect(),
-                text,
-                image,
-                Some(peer.to_owned()),
-                None,
-            );
+            self.publish_content(&state, text, image, Some(peer.to_owned()), None);
         }
         Ok(())
     }
@@ -235,6 +237,10 @@ impl Runtime {
                 active: BTreeMap::new(),
                 next_session: 0,
                 connected: BTreeSet::new(),
+                addresses: peers
+                    .iter()
+                    .map(|peer| (peer.identity.clone(), peer.address))
+                    .collect(),
             }),
             updates,
             changed,
@@ -290,6 +296,7 @@ impl Runtime {
                                     retarget(&shared, &peer, remote);
                                     return;
                                 }
+                                note_address(&shared, &peer, remote);
                                 let _ = connection(shared, peer, tls).await;
                             }
                         });
@@ -536,17 +543,30 @@ fn retarget(shared: &Shared, peer: &str, remote: SocketAddr) {
     let Some(dial) = shared.dial.get(peer) else {
         return;
     };
-    let mut moved = false;
-    dial.send_modify(|address| {
-        moved = address.ip() != remote.ip().to_canonical();
-        address.set_ip(remote.ip().to_canonical());
-    });
-    if moved {
+    dial.send_modify(|address| address.set_ip(remote.ip().to_canonical()));
+    if note_address(shared, peer, remote) {
         shared.update(
             None,
             Some("Clipboard peer reachable at a new address; reconnecting".into()),
         );
     }
+}
+
+/// Records the host a pinned peer was reached from, keeping its configured
+/// port. Returns whether it changed.
+fn note_address(shared: &Shared, peer: &str, remote: SocketAddr) -> bool {
+    let Ok(mut state) = shared.state.lock() else {
+        return false;
+    };
+    let Some(address) = state.addresses.get_mut(peer) else {
+        return false;
+    };
+    let ip = remote.ip().to_canonical();
+    if address.ip() == ip {
+        return false;
+    }
+    address.set_ip(ip);
+    true
 }
 
 async fn reconnect(
@@ -844,6 +864,14 @@ mod tests {
         assert_eq!(
             *dialer.shared.dial[&acceptor_cert.fingerprint].borrow(),
             SocketAddr::from(([127, 0, 0, 1], acceptor.port))
+        );
+        // Reported so the app can save it and dial there after a restart.
+        assert_eq!(
+            dialer.shared.updates.borrow().peer_addresses,
+            vec![(
+                acceptor_cert.fingerprint.clone(),
+                SocketAddr::from(([127, 0, 0, 1], acceptor.port))
+            )]
         );
         dialer.stop().await;
         acceptor.stop().await;

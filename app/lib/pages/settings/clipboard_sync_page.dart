@@ -83,6 +83,8 @@ class ClipboardSyncPage extends StatelessWidget {
                             value: state.syncImages,
                             onChanged: state.ready && state.enabled ? controller.setSyncImages : null,
                           ),
+                          const Divider(height: 1, indent: 16, endIndent: 16),
+                          _pauseTile(context, controller, state),
                         ],
                       ),
                     ),
@@ -184,7 +186,7 @@ class ClipboardSyncPage extends StatelessWidget {
                     FilledButton.icon(
                       icon: const Icon(Icons.add_rounded),
                       label: Text(t.clipboardSync.addDevice),
-                      onPressed: state.ready && state.peers.length < 8
+                      onPressed: state.ready && state.peers.length < ClipboardSyncController.maxPeers
                           ? () => Navigator.push<void>(
                               context,
                               MaterialPageRoute(
@@ -193,6 +195,14 @@ class ClipboardSyncPage extends StatelessWidget {
                             )
                           : null,
                     ),
+                    if (state.peers.length >= ClipboardSyncController.maxPeers) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        t.clipboardSync.deviceLimitReached(count: ClipboardSyncController.maxPeers),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     TextButton.icon(
                       onPressed: () => _showHelp(context),
@@ -208,6 +218,39 @@ class ClipboardSyncPage extends StatelessWidget {
       );
     },
   );
+
+  Widget _pauseTile(BuildContext context, ClipboardSyncController controller, ClipboardSyncState state) {
+    final available = state.ready && state.enabled;
+    if (state.paused) {
+      final until = state.pausedUntil;
+      return ListTile(
+        leading: const Icon(Icons.pause_circle_outline_rounded),
+        title: Text(
+          until == null ? t.clipboardSync.pausedIndefinitely : t.clipboardSync.pausedUntil(time: TimeOfDay.fromDateTime(until).format(context)),
+        ),
+        trailing: FilledButton.tonal(onPressed: available ? controller.resume : null, child: Text(t.clipboardSync.resume)),
+      );
+    }
+    return ListTile(
+      enabled: available,
+      leading: const Icon(Icons.pause_rounded),
+      title: Text(t.clipboardSync.pause),
+      subtitle: Text(t.clipboardSync.pauseSummary),
+      trailing: PopupMenuButton<Duration>(
+        enabled: available,
+        tooltip: t.clipboardSync.pause,
+        icon: const Icon(Icons.expand_more_rounded),
+        // A null value would read as a dismissed menu, so zero means until resumed.
+        onSelected: (duration) => controller.pause(duration == Duration.zero ? null : duration),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: const Duration(minutes: 15), child: Text(t.clipboardSync.pause15Minutes)),
+          PopupMenuItem(value: const Duration(hours: 1), child: Text(t.clipboardSync.pause1Hour)),
+          PopupMenuItem(value: const Duration(hours: 8), child: Text(t.clipboardSync.pause8Hours)),
+          PopupMenuItem(value: Duration.zero, child: Text(t.clipboardSync.pauseUntilResumed)),
+        ],
+      ),
+    );
+  }
 
   Widget _panel(BuildContext context, Widget child) => Card(
     margin: EdgeInsets.zero,
@@ -230,8 +273,10 @@ class ClipboardSyncPage extends StatelessWidget {
         'Clipboard access authorized',
         'Clipboard and screenshot access authorized',
         'Clipboard monitor ready',
+        'Paused',
       }.contains(state.status) &&
-      !state.status.startsWith('Clipboard peer disconnected; reconnecting');
+      !state.status.startsWith('Clipboard peer disconnected; reconnecting') &&
+      !state.status.startsWith('Clipboard peer reachable at a new address');
 
   bool _accessIssue(String status) =>
       status.contains('Shizuku') || status.contains('access') || status.contains('permission') || status.contains('Authorize');

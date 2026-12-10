@@ -253,6 +253,7 @@ class _InfoBox extends StatelessWidget {
 }
 
 /// Only authenticated peers with a sharing direction count as active sync.
+/// A pause replaces the note while sharing is on, so it is not forgotten.
 class ClipboardSyncStatus extends StatelessWidget {
   final ClipboardSyncState state;
 
@@ -260,23 +261,31 @@ class ClipboardSyncStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (state.enabled && state.paused) {
+      return _note(context, Icons.pause_circle_outline_rounded, t.clipboardSync.pausedStatus);
+    }
     final names = state.peers
         .where((peer) => !peer.pending && (peer.send || peer.receive) && state.connectedPeers.contains(peer.fingerprint))
         .map((peer) => peer.name.isEmpty ? t.clipboardSync.unnamedDevice : peer.name)
-        .join(', ');
+        .toList();
     if (!state.enabled || !state.running || names.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.sync_rounded, size: 20, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(t.clipboardSync.activeWithDevices(devices: names), textAlign: TextAlign.center),
-          ),
-        ],
-      ),
+    // Several names would crowd the line; one device is named, more are counted.
+    return _note(
+      context,
+      Icons.sync_rounded,
+      names.length == 1 ? t.clipboardSync.activeWithDevices(devices: names.single) : t.clipboardSync.activeWithDeviceCount(count: names.length),
     );
   }
+
+  Widget _note(BuildContext context, IconData icon, String text) => Padding(
+    padding: const EdgeInsets.only(top: 12, bottom: 8),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(width: 8),
+        Flexible(child: Text(text, textAlign: TextAlign.center)),
+      ],
+    ),
+  );
 }

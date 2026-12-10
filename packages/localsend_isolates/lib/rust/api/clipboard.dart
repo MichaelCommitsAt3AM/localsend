@@ -6,6 +6,10 @@
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:localsend_isolates/rust/frb_generated.dart';
 
+/// IPv4 addresses of the interfaces that are up. Unlike Dart's
+/// `NetworkInterface.list`, it leaves out Windows adapters that went down.
+Future<List<String>> activeIpv4Addresses() => RustLib.instance.api.crateApiClipboardActiveIpv4Addresses();
+
 /// Clipboard traffic is owned by bounded Rust tasks, not the Flutter UI isolate.
 Future<RsClipboardRuntime> startClipboardRuntime({
   required String certificate,
@@ -110,6 +114,25 @@ class RsClipboardPeer {
           receive == other.receive;
 }
 
+/// Where the runtime last reached a peer (`ip:port`).
+class RsClipboardPeerAddress {
+  final String fingerprint;
+  final String address;
+
+  const RsClipboardPeerAddress({
+    required this.fingerprint,
+    required this.address,
+  });
+
+  @override
+  int get hashCode => fingerprint.hashCode ^ address.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RsClipboardPeerAddress && runtimeType == other.runtimeType && fingerprint == other.fingerprint && address == other.address;
+}
+
 class RsClipboardUpdate {
   final BigInt revision;
   final int connected;
@@ -118,6 +141,7 @@ class RsClipboardUpdate {
   final Uint8List? imagePng;
   final String? origin;
   final String? error;
+  final List<RsClipboardPeerAddress> peerAddresses;
 
   const RsClipboardUpdate({
     required this.revision,
@@ -127,11 +151,19 @@ class RsClipboardUpdate {
     this.imagePng,
     this.origin,
     this.error,
+    required this.peerAddresses,
   });
 
   @override
   int get hashCode =>
-      revision.hashCode ^ connected.hashCode ^ connectedPeers.hashCode ^ text.hashCode ^ imagePng.hashCode ^ origin.hashCode ^ error.hashCode;
+      revision.hashCode ^
+      connected.hashCode ^
+      connectedPeers.hashCode ^
+      text.hashCode ^
+      imagePng.hashCode ^
+      origin.hashCode ^
+      error.hashCode ^
+      peerAddresses.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -144,7 +176,8 @@ class RsClipboardUpdate {
           text == other.text &&
           imagePng == other.imagePng &&
           origin == other.origin &&
-          error == other.error;
+          error == other.error &&
+          peerAddresses == other.peerAddresses;
 }
 
 class RsPairingUpdate {

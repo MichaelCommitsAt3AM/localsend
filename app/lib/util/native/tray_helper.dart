@@ -68,7 +68,9 @@ Future<void> initTray() async {
   }
 }
 
-Future<void> hideToTray() async {
+/// [updateSleepState] is false while starting up: Refena does not exist yet,
+/// and [sleepProvider] gets its initial state from the container instead.
+Future<void> hideToTray({bool updateSleepState = true}) async {
   await windowManager.hide();
   if (checkPlatform([TargetPlatform.macOS])) {
     // This will crash on Windows
@@ -77,6 +79,7 @@ Future<void> hideToTray() async {
   }
 
   // Disable animations
+  if (!updateSleepState) return;
   try {
     RefenaScope.defaultRef.notifier(sleepProvider).setState((_) => true);
   } catch (e) {
@@ -84,7 +87,9 @@ Future<void> hideToTray() async {
   }
 }
 
-Future<void> showFromTray() async {
+/// [updateSleepState] is false while starting up: Refena does not exist yet,
+/// and [sleepProvider] gets its initial state from the container instead.
+Future<void> showFromTray({bool updateSleepState = true}) async {
   await windowManager.show();
   await windowManager.focus();
   if (checkPlatform([TargetPlatform.macOS])) {
@@ -94,6 +99,7 @@ Future<void> showFromTray() async {
   }
 
   // Enable animations
+  if (!updateSleepState) return;
   try {
     RefenaScope.defaultRef.notifier(sleepProvider).setState((_) => false);
   } catch (e) {

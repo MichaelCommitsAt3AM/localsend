@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1386287918;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2006113330;
 
 // Section: executor
 
@@ -3588,6 +3588,40 @@ fn wire__crate__api__webrtc__RtcSendController_send_pin_impl(
         },
     )
 }
+fn wire__crate__api__clipboard__active_ipv4_addresses_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "active_ipv4_addresses",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::clipboard::active_ipv4_addresses()?;
+                        Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__webrtc__connect_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5188,6 +5222,20 @@ impl SseDecode for Vec<crate::api::clipboard::RsClipboardPeer> {
     }
 }
 
+impl SseDecode for Vec<crate::api::clipboard::RsClipboardPeerAddress> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::clipboard::RsClipboardPeerAddress>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::discovery::RsDeviceChannel> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5618,6 +5666,18 @@ impl SseDecode for crate::api::clipboard::RsClipboardPeer {
     }
 }
 
+impl SseDecode for crate::api::clipboard::RsClipboardPeerAddress {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_fingerprint = <String>::sse_decode(deserializer);
+        let mut var_address = <String>::sse_decode(deserializer);
+        return crate::api::clipboard::RsClipboardPeerAddress {
+            fingerprint: var_fingerprint,
+            address: var_address,
+        };
+    }
+}
+
 impl SseDecode for crate::api::clipboard::RsClipboardUpdate {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5628,6 +5688,8 @@ impl SseDecode for crate::api::clipboard::RsClipboardUpdate {
         let mut var_imagePng = <Option<Vec<u8>>>::sse_decode(deserializer);
         let mut var_origin = <Option<String>>::sse_decode(deserializer);
         let mut var_error = <Option<String>>::sse_decode(deserializer);
+        let mut var_peerAddresses =
+            <Vec<crate::api::clipboard::RsClipboardPeerAddress>>::sse_decode(deserializer);
         return crate::api::clipboard::RsClipboardUpdate {
             revision: var_revision,
             connected: var_connected,
@@ -5636,6 +5698,7 @@ impl SseDecode for crate::api::clipboard::RsClipboardUpdate {
             image_png: var_imagePng,
             origin: var_origin,
             error: var_error,
+            peer_addresses: var_peerAddresses,
         };
     }
 }
@@ -6608,43 +6671,49 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__webrtc__connect_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__stream__create_stream_impl(port, ptr, rust_vec_len, data_len),
-        62 => {
+        58 => wire__crate__api__clipboard__active_ipv4_addresses_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        59 => wire__crate__api__webrtc__connect_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__stream__create_stream_impl(port, ptr, rust_vec_len, data_len),
+        63 => {
             wire__crate__api__logging__enable_debug_logging_impl(port, ptr, rust_vec_len, data_len)
         }
-        63 => wire__crate__api__crypto__generate_key_pair_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__crypto__generate_security_context_impl(
+        64 => wire__crate__api__crypto__generate_key_pair_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__crypto__generate_security_context_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => wire__crate__api__crypto__hash_file_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__clipboard__host_clipboard_pairing_impl(
+        66 => wire__crate__api__crypto__hash_file_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__clipboard__host_clipboard_pairing_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__clipboard__join_clipboard_pairing_impl(
+        69 => wire__crate__api__clipboard__join_clipboard_pairing_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => {
+        70 => {
             wire__crate__api__metadata__read_file_metadata_impl(port, ptr, rust_vec_len, data_len)
         }
-        71 => wire__crate__api__clipboard__start_clipboard_runtime_impl(
+        72 => wire__crate__api__clipboard__start_clipboard_runtime_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => wire__crate__api__discovery__start_discovery_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__server__start_server_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__crypto__verify_cert_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__discovery__start_discovery_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__server__start_server_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__crypto__verify_cert_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6659,10 +6728,10 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         2 => wire__crate__api__stream__Dart2RustStreamSink_close_impl(ptr, rust_vec_len, data_len),
         6 => wire__crate__api__cancel__RsCancellationToken_cancel_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__cancel__create_cancellation_token_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__http__create_client_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__filename__is_valid_file_name_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__filename__sanitize_file_name_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__cancel__create_cancellation_token_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__http__create_client_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__filename__is_valid_file_name_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__filename__sanitize_file_name_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7321,6 +7390,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::clipboard::RsClipboardPeer>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::clipboard::RsClipboardPeerAddress {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.fingerprint.into_into_dart().into_dart(),
+            self.address.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::clipboard::RsClipboardPeerAddress
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::clipboard::RsClipboardPeerAddress>
+    for crate::api::clipboard::RsClipboardPeerAddress
+{
+    fn into_into_dart(self) -> crate::api::clipboard::RsClipboardPeerAddress {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::clipboard::RsClipboardUpdate {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -7331,6 +7421,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::clipboard::RsClipboardUpdate 
             self.image_png.into_into_dart().into_dart(),
             self.origin.into_into_dart().into_dart(),
             self.error.into_into_dart().into_dart(),
+            self.peer_addresses.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8655,6 +8746,16 @@ impl SseEncode for Vec<crate::api::clipboard::RsClipboardPeer> {
     }
 }
 
+impl SseEncode for Vec<crate::api::clipboard::RsClipboardPeerAddress> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::clipboard::RsClipboardPeerAddress>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::discovery::RsDeviceChannel> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8996,6 +9097,14 @@ impl SseEncode for crate::api::clipboard::RsClipboardPeer {
     }
 }
 
+impl SseEncode for crate::api::clipboard::RsClipboardPeerAddress {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.fingerprint, serializer);
+        <String>::sse_encode(self.address, serializer);
+    }
+}
+
 impl SseEncode for crate::api::clipboard::RsClipboardUpdate {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -9006,6 +9115,10 @@ impl SseEncode for crate::api::clipboard::RsClipboardUpdate {
         <Option<Vec<u8>>>::sse_encode(self.image_png, serializer);
         <Option<String>>::sse_encode(self.origin, serializer);
         <Option<String>>::sse_encode(self.error, serializer);
+        <Vec<crate::api::clipboard::RsClipboardPeerAddress>>::sse_encode(
+            self.peer_addresses,
+            serializer,
+        );
     }
 }
 

@@ -242,10 +242,12 @@ class _ClipboardPairingPageState extends State<ClipboardPairingPage> {
           return;
         }
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted && generation == _generation) {
         setState(() {
-          _error = t.clipboardSync.pairingFailed;
+          _error = error is ClipboardPeerLimitReached
+              ? t.clipboardSync.deviceLimitReached(count: ClipboardSyncController.maxPeers)
+              : t.clipboardSync.pairingFailed;
           _working = false;
         });
       }
