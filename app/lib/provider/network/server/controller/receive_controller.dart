@@ -464,12 +464,23 @@ class ReceiveController {
     }
   }
 
-  /// The sender aborted the request while the user was still deciding.
+  /// The prepare-upload request ended before the Rust server created a session,
+  /// e.g. the sender aborted it while the user was still deciding.
+  ///
+  /// The session may already be accepted locally: [acceptFileRequest] switches
+  /// to [SessionStatus.sending] before the decision reaches the server, so an
+  /// abort racing with the accept arrives in that state. No upload can follow
+  /// for a session the server never created, so it must end here as well,
+  /// otherwise the progress page waits in "Queue" forever.
   void onPrepareUploadAborted(HttpServerPrepareUploadAbortedEvent event) {
     final receiveSession = server.getStateOrNull()?.session;
-    if (receiveSession == null || receiveSession.sessionId != event.sessionId || receiveSession.status != SessionStatus.waiting) {
+    if (receiveSession == null ||
+        receiveSession.sessionId != event.sessionId ||
+        !const {SessionStatus.waiting, SessionStatus.sending}.contains(receiveSession.status)) {
       return;
     }
+
+    _logger.info('Prepare-upload request ended before the session was created: ${event.sessionId}');
 
     _cancelBySender(server);
   }
@@ -598,7 +609,9 @@ class ReceiveController {
     // From here on, the server isolate receives all accepted files on its own
     // and reports back via upload progress/result events.
     final updatedSession = server.getStateOrNull()?.session;
-    if (updatedSession == null) {
+    if (updatedSession == null || updatedSession.sessionId != session.sessionId || updatedSession.status != SessionStatus.sending) {
+      // Cancelled or replaced while the permission request was open.
+      TransferNotification.stop(session.sessionId);
       return;
     }
     server.ref

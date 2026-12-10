@@ -574,8 +574,9 @@ that a force-stop and restart fixes it.
 - Locations:
   - Android: `/sdcard/Android/data/org.localsend.localsend_app/files/logs/connection.log`
     (and `.1`), pulled with `adb pull`.
-  - Windows: `connection.log` in the app support folder's `logs` directory,
-    expected at `%APPDATA%\Tien Do Nam\LocalSend\logs`.
+  - Windows: `%APPDATA%\LocalSend\logs\connection.log`, next to `settings.json`.
+    Builds up to v1.1.0 used `%APPDATA%\Tien Do Nam\LocalSend\logs` (via
+    path_provider), where instances started at login wrote nothing.
 - `support/scripts/capture-connection-diagnostics.ps1` now also collects both
   logs.
 

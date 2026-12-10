@@ -65,6 +65,11 @@ Future<(Map<String, String>, List<String>)> _probe(
           if (pins.contains(identity)) {
             found[identity] = '$host:$port';
             outcomes.add('$host: verified ${identity.substring(0, 8)}');
+            // The probe doubles as a sign of life: a peer that dials this device
+            // takes its new address from it, after a network switch here. That
+            // needs the handshake to complete on its side, so do not cut the
+            // connection while our final handshake records may still be queued.
+            await _closeAfterPeer(socket);
           } else {
             outcomes.add('$host: unpinned identity ${identity.substring(0, 8)}');
           }
@@ -84,4 +89,37 @@ Future<(Map<String, String>, List<String>)> _probe(
     );
   }
   return (found, outcomes);
+}
+
+/// Closes gracefully and waits, bounded, until the peer has closed too or
+/// answered, which proves it received the whole handshake.
+Future<void> _closeAfterPeer(RawSecureSocket socket, {Duration limit = const Duration(seconds: 2)}) async {
+  final done = Completer<void>();
+  void finish() {
+    if (!done.isCompleted) done.complete();
+  }
+
+  final subscription = socket.listen(
+    (event) {
+      switch (event) {
+        case RawSocketEvent.read:
+          // The peer answered (session setup), so it processed our handshake.
+          socket.read();
+          finish();
+        case RawSocketEvent.readClosed || RawSocketEvent.closed:
+          finish();
+        default:
+      }
+    },
+    onError: (Object _) => finish(),
+    onDone: finish,
+  );
+  try {
+    await done.future.timeout(limit);
+  } on TimeoutException {
+    // A silent peer must not stall address refreshes.
+  } finally {
+    await subscription.cancel();
+    await socket.close();
+  }
 }
