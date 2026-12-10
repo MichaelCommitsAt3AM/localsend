@@ -5,7 +5,7 @@ use super::{
 use crate::crypto::cert::fingerprint_from_cert_der;
 use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -41,7 +41,9 @@ pub struct Update {
 
 struct State {
     engine: Engine,
-    active: BTreeSet<String>,
+    /// The current session per peer: its id and what ends it.
+    active: BTreeMap<String, (u64, CancellationToken)>,
+    next_session: u64,
     connected: BTreeSet<String>,
 }
 struct Shared {
@@ -49,6 +51,8 @@ struct Shared {
     updates: watch::Sender<Update>,
     changed: watch::Sender<u64>,
     cancel: CancellationToken,
+    /// Where the canonical initiator dials each peer it is responsible for.
+    dial: BTreeMap<String, watch::Sender<SocketAddr>>,
 }
 
 /// One bounded latest-value owner shared by all direct peer connections.
@@ -203,11 +207,15 @@ impl Runtime {
             pins,
         )?);
         let mut clients = Vec::new();
+        let mut dial = BTreeMap::new();
         // A canonical initiator avoids two connections racing for the same pair.
         for peer in &peers {
             if identity < peer.identity {
+                let (address_tx, address_rx) = watch::channel(peer.address);
+                dial.insert(peer.identity.clone(), address_tx);
                 clients.push((
-                    peer.clone(),
+                    peer.identity.clone(),
+                    address_rx,
                     TlsConnector::from(secure_channel::client_config(
                         &certificate,
                         &private_key,
@@ -224,20 +232,22 @@ impl Runtime {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 engine,
-                active: BTreeSet::new(),
+                active: BTreeMap::new(),
+                next_session: 0,
                 connected: BTreeSet::new(),
             }),
             updates,
             changed,
             cancel: CancellationToken::new(),
+            dial,
         });
         let worker_shared = shared.clone();
         let worker = tokio::spawn(async move {
             let mut tasks = JoinSet::new();
-            for (peer, client) in clients {
+            for (peer, address, client) in clients {
                 let shared = worker_shared.clone();
                 tasks.spawn(async move {
-                    reconnect(shared, peer, client).await;
+                    reconnect(shared, peer, address, client).await;
                 });
             }
             let slots = Arc::new(Semaphore::new(super::engine::MAX_PEERS * 2));
@@ -255,7 +265,7 @@ impl Runtime {
                     }
                     Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
                     result = listener.accept() => {
-                        let Ok((stream, _)) = result else {
+                        let Ok((stream, remote)) = result else {
                             worker_shared.update(None, Some("Clipboard listener unavailable".into()));
                             break;
                         };
@@ -271,7 +281,15 @@ impl Runtime {
                                 if tls.get_ref().1.alpn_protocol() != Some(ALPN) { return; }
                                 let Some(cert) = tls.get_ref().1.peer_certificates().and_then(|c| c.first()) else { return; };
                                 let peer = fingerprint_from_cert_der(cert.as_ref());
-                                if peer >= identity { return; }
+                                if peer == identity { return; }
+                                if peer > identity {
+                                    // A pinned peer we dial reached us, e.g. its address probe.
+                                    // It thinks the session is down, and it is reachable from
+                                    // where it connected: after a network switch the saved
+                                    // address may be dead, while the peer only ever accepts.
+                                    retarget(&shared, &peer, remote);
+                                    return;
+                                }
                                 let _ = connection(shared, peer, tls).await;
                             }
                         });
@@ -380,12 +398,16 @@ impl Drop for Runtime {
 struct ConnectionGuard {
     shared: Arc<Shared>,
     peer: String,
+    session: u64,
 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
         if let Ok(mut state) = self.shared.state.lock() {
-            state.active.remove(&self.peer);
-            state.connected.remove(&self.peer);
+            // A superseded session must not tear down the one that replaced it.
+            if state.active.get(&self.peer).map(|(id, _)| *id) == Some(self.session) {
+                state.active.remove(&self.peer);
+                state.connected.remove(&self.peer);
+            }
         }
         self.shared.update(None, None);
     }
@@ -396,19 +418,26 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
     peer: String,
     mut stream: S,
 ) -> anyhow::Result<()> {
-    {
+    // Newest wins: a pinned peer only opens a new session when it considers the
+    // old one dead, e.g. after a network switch. Refusing it would keep a
+    // half-open session, and the peer locked out, until the read timeout.
+    let (session, ended) = {
         let mut state = shared
             .state
             .lock()
             .map_err(|_| anyhow::anyhow!("Clipboard state unavailable"))?;
-        anyhow::ensure!(
-            state.active.insert(peer.clone()),
-            "Clipboard peer already connected"
-        );
-    }
+        let session = state.next_session;
+        state.next_session = session.wrapping_add(1);
+        let ended = shared.cancel.child_token();
+        if let Some((_, previous)) = state.active.insert(peer.clone(), (session, ended.clone())) {
+            previous.cancel();
+        }
+        (session, ended)
+    };
     let _guard = ConnectionGuard {
         shared: shared.clone(),
         peer: peer.clone(),
+        session,
     };
     let clock = shared
         .state
@@ -441,7 +470,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
             .state
             .lock()
             .map_err(|_| anyhow::anyhow!("Clipboard state unavailable"))?;
-        anyhow::ensure!(!shared.cancel.is_cancelled(), "Clipboard runtime stopped");
+        anyhow::ensure!(!ended.is_cancelled(), "Clipboard session ended");
         state.engine.observe_clock(peer_clock.0, Instant::now())?;
         // Only a pinned, fully initialized session is shown as connected in the UI.
         state.connected.insert(peer.clone());
@@ -496,17 +525,41 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
         Ok::<(), anyhow::Error>(())
     };
     tokio::select! {
-        _ = shared.cancel.cancelled() => Ok(()),
+        _ = ended.cancelled() => Ok(()),
         result = async { tokio::try_join!(receive, send).map(|_| ()) } => result,
     }
 }
 
-async fn reconnect(shared: Arc<Shared>, peer: PeerConfig, client: TlsConnector) {
+/// Points the dialer for `peer` at the host an authenticated connection from it
+/// came from, keeping the configured port, and makes it redial at once.
+fn retarget(shared: &Shared, peer: &str, remote: SocketAddr) {
+    let Some(dial) = shared.dial.get(peer) else {
+        return;
+    };
+    let mut moved = false;
+    dial.send_modify(|address| {
+        moved = address.ip() != remote.ip().to_canonical();
+        address.set_ip(remote.ip().to_canonical());
+    });
+    if moved {
+        shared.update(
+            None,
+            Some("Clipboard peer reachable at a new address; reconnecting".into()),
+        );
+    }
+}
+
+async fn reconnect(
+    shared: Arc<Shared>,
+    peer: String,
+    mut address: watch::Receiver<SocketAddr>,
+    client: TlsConnector,
+) {
     let mut delay = 1u64;
     loop {
+        let target = *address.borrow_and_update();
         let attempt = async {
-            let stream =
-                timeout(Duration::from_secs(5), TcpStream::connect(peer.address)).await??;
+            let stream = timeout(Duration::from_secs(5), TcpStream::connect(target)).await??;
             stream.set_nodelay(true)?;
             let name = ServerName::try_from("clipboard.local")?;
             let tls = timeout(Duration::from_secs(5), client.connect(name, stream)).await??;
@@ -515,11 +568,18 @@ async fn reconnect(shared: Arc<Shared>, peer: PeerConfig, client: TlsConnector) 
                 "Clipboard protocol mismatch"
             );
             delay = 1;
-            connection(shared.clone(), peer.identity.clone(), tls).await
+            connection(shared.clone(), peer.clone(), tls).await
         };
-        tokio::select! {
+        // A retarget means the peer could not reach this session: even a session
+        // that still looks connected is a dead one over the old route.
+        let retargeted = tokio::select! {
             _ = shared.cancel.cancelled() => return,
-            _ = attempt => {},
+            _ = attempt => false,
+            result = address.changed() => result.is_ok(),
+        };
+        if retargeted {
+            delay = 1;
+            continue;
         }
         shared.update(
             None,
@@ -529,6 +589,7 @@ async fn reconnect(shared: Arc<Shared>, peer: PeerConfig, client: TlsConnector) 
         tokio::select! {
             _ = shared.cancel.cancelled() => return,
             _ = tokio::time::sleep(Duration::from_millis(delay * 1_000 + jitter)) => {},
+            result = address.changed() => if result.is_ok() { delay = 1; continue; },
         }
         delay = (delay * 2).min(30);
     }
@@ -625,7 +686,7 @@ mod tests {
         let peer = ca.fingerprint.clone();
         let task = tokio::spawn(connection(shared.clone(), peer.clone(), stream));
         timeout(Duration::from_secs(5), async {
-            while !shared.state.lock().unwrap().active.contains(&peer) {
+            while !shared.state.lock().unwrap().active.contains_key(&peer) {
                 tokio::task::yield_now().await;
             }
         })
@@ -737,6 +798,135 @@ mod tests {
         .await
         .unwrap()
     }
+    /// What the app's address probe does: a pinned TLS handshake, then close.
+    async fn knock(from: &SelfSignedCert, to: &SelfSignedCert, port: u16) {
+        let client = TlsConnector::from(
+            secure_channel::client_config(
+                &from.certificate_pem,
+                &from.private_key_pem,
+                &to.fingerprint,
+            )
+            .unwrap(),
+        );
+        let stream = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port)))
+            .await
+            .unwrap();
+        let name = ServerName::try_from("clipboard.local").unwrap();
+        let mut tls = client.connect(name, stream).await.unwrap();
+        let _ = tls.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn knock_from_accepting_peer_moves_dialer_to_its_new_address() {
+        let mut dialer_cert = generate_self_signed().unwrap();
+        let mut acceptor_cert = generate_self_signed().unwrap();
+        if dialer_cert.fingerprint > acceptor_cert.fingerprint {
+            std::mem::swap(&mut dialer_cert, &mut acceptor_cert);
+        }
+        let acceptor = start(&acceptor_cert, &dialer_cert, 1).await;
+        // The acceptor switched networks: the saved host no longer reaches it.
+        let mut stale = config(&acceptor_cert.fingerprint, acceptor.port);
+        stale.address = SocketAddr::from(([127, 0, 0, 2], acceptor.port));
+        let dialer = Runtime::start(
+            dialer_cert.certificate_pem.clone(),
+            dialer_cert.private_key_pem.clone(),
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            vec![stale],
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(dialer.shared.updates.borrow().connected, 0);
+
+        knock(&acceptor_cert, &dialer_cert, dialer.port).await;
+        connected(&dialer).await;
+        connected(&acceptor).await;
+        assert_eq!(
+            *dialer.shared.dial[&acceptor_cert.fingerprint].borrow(),
+            SocketAddr::from(([127, 0, 0, 1], acceptor.port))
+        );
+        dialer.stop().await;
+        acceptor.stop().await;
+    }
+
+    #[tokio::test]
+    async fn new_session_replaces_half_open_one_without_waiting_for_timeout() {
+        let mut dialer_cert = generate_self_signed().unwrap();
+        let mut acceptor_cert = generate_self_signed().unwrap();
+        if dialer_cert.fingerprint > acceptor_cert.fingerprint {
+            std::mem::swap(&mut dialer_cert, &mut acceptor_cert);
+        }
+        let acceptor = start(&acceptor_cert, &dialer_cert, 1).await;
+        // A session whose route died: it completed the handshake, then went silent.
+        let (local, mut remote) = tokio::io::duplex(1024);
+        let stale = tokio::spawn(connection(
+            acceptor.shared.clone(),
+            dialer_cert.fingerprint.clone(),
+            local,
+        ));
+        let clock = remote.read_u64().await.unwrap();
+        remote.read_u8().await.unwrap();
+        remote.write_u64(clock).await.unwrap();
+        remote.write_u8(0).await.unwrap();
+        remote.flush().await.unwrap();
+        connected(&acceptor).await;
+
+        let dialer = start(&dialer_cert, &acceptor_cert, acceptor.port).await;
+        connected(&dialer).await;
+        timeout(Duration::from_secs(5), stale)
+            .await
+            .expect("the half-open session is superseded")
+            .unwrap()
+            .unwrap();
+        // The superseded session's cleanup leaves the new one in place.
+        assert_eq!(
+            acceptor.shared.updates.borrow().connected_peers,
+            vec![dialer_cert.fingerprint.clone()]
+        );
+        dialer.capture(Some("after replacement".into())).unwrap();
+        let mut revision = acceptor.shared.updates.borrow().revision;
+        assert_eq!(
+            receive_text(&acceptor, &mut revision).await,
+            "after replacement"
+        );
+        drop(remote);
+        dialer.stop().await;
+        acceptor.stop().await;
+    }
+
+    #[tokio::test]
+    async fn knock_from_unpinned_identity_is_rejected() {
+        let mut dialer_cert = generate_self_signed().unwrap();
+        let mut acceptor_cert = generate_self_signed().unwrap();
+        if dialer_cert.fingerprint > acceptor_cert.fingerprint {
+            std::mem::swap(&mut dialer_cert, &mut acceptor_cert);
+        }
+        let stranger = generate_self_signed().unwrap();
+        let dialer = start(&dialer_cert, &acceptor_cert, 1).await;
+        let client = TlsConnector::from(
+            secure_channel::client_config(
+                &stranger.certificate_pem,
+                &stranger.private_key_pem,
+                &dialer_cert.fingerprint,
+            )
+            .unwrap(),
+        );
+        let stream = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], dialer.port)))
+            .await
+            .unwrap();
+        let name = ServerName::try_from("clipboard.local").unwrap();
+        // TLS 1.3 reports a rejected client certificate on the first read.
+        if let Ok(mut tls) = client.connect(name, stream).await {
+            let mut byte = [0u8; 1];
+            assert!(!matches!(tls.read(&mut byte).await, Ok(1)));
+        }
+        assert_eq!(
+            *dialer.shared.dial[&acceptor_cert.fingerprint].borrow(),
+            SocketAddr::from(([127, 0, 0, 1], 1))
+        );
+        dialer.stop().await;
+    }
+
     #[tokio::test]
     async fn receive_off_keeps_connection_available_for_send() {
         let mut a_cert = generate_self_signed().unwrap();

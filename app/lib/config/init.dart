@@ -17,6 +17,7 @@ import 'package:localsend_app/provider/app_arguments_provider.dart';
 import 'package:localsend_app/provider/app_update_provider.dart';
 import 'package:localsend_app/provider/clipboard_sync_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
+import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/network/webrtc/signaling_provider.dart';
@@ -42,6 +43,7 @@ import 'package:localsend_app/util/native/exit_helper.dart';
 import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
+import 'package:localsend_app/util/network_change_monitor.dart';
 import 'package:localsend_app/util/notification_strings.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
 import 'package:localsend_app/util/ui/snackbar.dart';
@@ -222,8 +224,26 @@ Future<RefenaContainer> preInit(List<String> args) async {
         },
       );
 
+  // Sockets bound per interface address (multicast discovery) and runtimes
+  // holding connections over a removed address only recover when rebuilt, which
+  // otherwise took an app restart after the device switched networks.
+  _networkChangeMonitor?.stop();
+  _networkChangeMonitor = NetworkChangeMonitor(
+    onChange: (_) async {
+      container.redux(parentIsolateProvider).dispatch(IsolateDiscoveryRestartAction());
+      unawaited(container.redux(localIpProvider).dispatchAsync(FetchLocalIpAction()));
+      await container.notifier(clipboardSyncProvider).handleNetworkChange();
+      // Give the discovery isolate time to rebind before announcing on the new network.
+      await Future<void>.delayed(const Duration(seconds: 1));
+      container.redux(nearbyDevicesProvider).dispatch(StartMulticastScan());
+    },
+  );
+  unawaited(_networkChangeMonitor!.start());
+
   return container;
 }
+
+NetworkChangeMonitor? _networkChangeMonitor;
 
 StreamSubscription? _sharedMediaSubscription;
 

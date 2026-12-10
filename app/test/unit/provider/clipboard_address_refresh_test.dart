@@ -138,6 +138,26 @@ void main() {
       expect(container.read(clipboardSyncProvider).peers.first.address, '192.168.100.85:53318');
     });
 
+    test('network change recreates the runtime and keeps pairings', () async {
+      await controller.initialize();
+      calls.clear();
+      await controller.handleNetworkChange();
+      expect(calls, ['stop', 'status']);
+      final state = container.read(clipboardSyncProvider);
+      expect(state.enabled, true);
+      expect(state.peers.first.address, '192.168.100.85:53318');
+      expect(calls, isNot(contains('saveSecret')));
+    });
+
+    test('network change leaves disabled sharing alone', () async {
+      await controller.initialize();
+      await controller.setEnabled(false);
+      calls.clear();
+      await controller.handleNetworkChange();
+      expect(calls, isEmpty);
+      expect(container.read(clipboardSyncProvider).enabled, false);
+    });
+
     test('disabled sharing does not probe discovered devices', () async {
       await controller.initialize();
       await controller.setEnabled(false);

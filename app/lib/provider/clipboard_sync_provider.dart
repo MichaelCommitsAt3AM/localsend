@@ -167,6 +167,7 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
   void dispose() {
     _addressTimer?.cancel();
     _connectionTimer?.cancel();
+    _networkChangeRetry?.cancel();
     _pairingDisposed = true;
     _acceptPairingRequests = false;
     _receiverRetry?.cancel();
@@ -414,6 +415,51 @@ class ClipboardSyncController extends PureNotifier<ClipboardSyncState> {
     } finally {
       _refreshingAddresses = false;
       _refreshStartedAt = null;
+    }
+  }
+
+  Timer? _networkChangeRetry;
+
+  /// After a switch of this device's network, the reconnect loop may be deep in
+  /// its backoff toward a stale address. Recreate a disconnected runtime so it
+  /// redials at once and authenticated address refresh resumes. A connected
+  /// session is kept: address churn elsewhere (mobile data) must not interrupt
+  /// it, and a session that died with its route is replaced by the peer's next
+  /// one or ends at its read timeout.
+  Future<void> handleNetworkChange() async {
+    _networkChangeRetry?.cancel();
+    _networkChangeRetry = null;
+    if (_pairingDisposed || _certificate == null) return;
+    await _refreshPairingCode();
+    // The idle invitation listener advertises the old addresses; its monitor recreates it.
+    final receiver = _receiver;
+    if (receiver != null && !_receiverAttached) unawaited(receiver.stop());
+    if (!_enabled) return;
+    if (_busy || _refreshingAddresses) {
+      _networkChangeRetry = Timer(const Duration(seconds: 2), () => unawaited(handleNetworkChange()));
+      return;
+    }
+    if (_connected > 0) return;
+    _lastAutomaticRecovery = null;
+    _log.info('Network changed; recreating runtime (peers: ${_describePeers(_peers)})');
+    _busy = true;
+    try {
+      await _stop();
+      if (_enabled) await _start();
+    } finally {
+      _busy = false;
+    }
+    if (_runtime != null && _discoveryHosts != null) unawaited(refreshDiscoveredAddresses(_discoveryHosts!()));
+  }
+
+  Future<void> _refreshPairingCode() async {
+    try {
+      final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
+      final addresses = interfaces.expand((i) => i.addresses).map((a) => a.address).where((a) => !a.startsWith('169.254.')).toSet().toList();
+      _pairingCode = jsonEncode({'version': 1, 'fingerprint': _fingerprint, 'port': clipboardSyncPort, 'addresses': addresses});
+      _publish(state.status);
+    } catch (error) {
+      _log.warning('Could not refresh pairing addresses', error);
     }
   }
 
