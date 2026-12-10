@@ -2,6 +2,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/util/network_change_monitor.dart';
 
 void main() {
+  test('mobile-data interfaces are not network switches', () {
+    for (final name in ['rmnet_data0', 'rmnet16', 'ccmni1', 'pdp_ip0', 'v4-rmnet_data2', 'clat4', 'wwan0']) {
+      expect(isCellularInterface(name), isTrue, reason: name);
+    }
+    for (final name in ['wlan0', 'eth0', 'Wi-Fi', 'Ethernet', 'tun0', 'Tailscale', 'en0']) {
+      expect(isCellularInterface(name), isFalse, reason: name);
+    }
+  });
+
   group('NetworkChangeMonitor', () {
     test('first observation is a baseline, later differences are reported once', () async {
       var addresses = {'192.168.1.10'};

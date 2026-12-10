@@ -97,6 +97,34 @@ pub(crate) struct LocalInterfaces {
     pub(crate) v6: Vec<LocalInterfaceV6>,
 }
 
+/// Windows keeps reporting the address of an adapter that went down (cable
+/// unplugged, Wi-Fi disconnected); a socket bound to it reaches nothing.
+/// Elsewhere the status only mirrors `IFF_RUNNING`, which some working tunnels
+/// do not set, so it is not trusted there.
+fn is_down(interface: &if_addrs::Interface) -> bool {
+    cfg!(windows)
+        && matches!(
+            interface.oper_status,
+            if_addrs::IfOperStatus::Down
+                | if_addrs::IfOperStatus::NotPresent
+                | if_addrs::IfOperStatus::LowerLayerDown
+        )
+}
+
+/// The IPv4 addresses of the non-loopback interfaces that are up, without
+/// link-local ones. Used to notice network changes.
+pub fn active_ipv4_addresses() -> std::io::Result<Vec<Ipv4Addr>> {
+    let mut addresses: Vec<Ipv4Addr> = local_interfaces(&InterfaceFilter::default())?
+        .v4
+        .into_iter()
+        .map(|interface| interface.address)
+        .filter(|address| !address.is_link_local())
+        .collect();
+    addresses.sort();
+    addresses.dedup();
+    Ok(addresses)
+}
+
 /// Returns the addresses of all non-loopback interfaces that pass `filter`.
 pub(crate) fn local_interfaces(filter: &InterfaceFilter) -> std::io::Result<LocalInterfaces> {
     struct Entry {
@@ -109,7 +137,7 @@ pub(crate) fn local_interfaces(filter: &InterfaceFilter) -> std::io::Result<Loca
     // be known before any of them can be accepted.
     let mut by_name: Vec<Entry> = Vec::new();
     for interface in if_addrs::get_if_addrs()? {
-        if interface.is_loopback() {
+        if interface.is_loopback() || is_down(&interface) {
             continue;
         }
 

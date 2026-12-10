@@ -1,9 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:localsend_isolates/rust/api/clipboard.dart' as rust;
 import 'package:logging/logging.dart';
 
 final _log = Logger('NetworkChange');
+
+final _cellular = RegExp(r'^(rmnet|r_rmnet|rev_rmnet|v4-rmnet|ccmni|ccinet|seth_|pdp_ip|wwan|clat)', caseSensitive: false);
+
+/// Mobile-data interfaces churn addresses constantly and never carry LAN
+/// traffic, so their changes are not network switches.
+@visibleForTesting
+bool isCellularInterface(String name) => _cellular.hasMatch(name);
 
 /// A change of this device's IPv4 addresses.
 class NetworkChange {
@@ -18,7 +27,19 @@ class NetworkChange {
 
 Future<Set<String>> _listIpv4Addresses() async {
   final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
-  return interfaces.expand((i) => i.addresses).map((a) => a.address).where((a) => !a.startsWith('169.254.')).toSet();
+  final addresses = interfaces
+      .where((i) => !isCellularInterface(i.name))
+      .expand((i) => i.addresses)
+      .map((a) => a.address)
+      .where((a) => !a.startsWith('169.254.'))
+      .toSet();
+  try {
+    // Dart keeps listing a Windows adapter that went down with its old address.
+    return addresses.intersection((await rust.activeIpv4Addresses()).toSet());
+  } catch (error) {
+    _log.fine('Active interfaces unavailable, using all listed ones', error);
+    return addresses;
+  }
 }
 
 /// Polls the local interface addresses and reports when they change.

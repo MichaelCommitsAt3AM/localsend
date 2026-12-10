@@ -1,3 +1,15 @@
+## 1.2.0 (2026-12-10)
+
+- feat: pause clipboard sharing for a while or until resumed, without unpairing
+- feat: show on the receive screen when clipboard sharing is paused, and how many devices are syncing
+- feat: explain the 8-device clipboard pairing limit and decline pairing requests while full
+- fix: recover clipboard sync after the desktop switches networks
+- fix: restart clipboard sync automatically when it stops unexpectedly
+- fix: prefer local network addresses over VPN addresses when pairing
+- fix: ignore unplugged Windows adapters and mobile data when watching for network changes
+- fix: end accepted receive sessions whose upload was aborted
+- fix: keep the connection log working in instances started at login
+
 ## 1.1.0 (2026-11-30)
 
 LocalSend AutoSync 1.1.0 is based on upstream LocalSend 1.19.0. Its changes are listed under 1.19.0 below.

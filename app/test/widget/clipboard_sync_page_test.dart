@@ -202,6 +202,45 @@ void main() {
     });
   }
 
+  testWidgets('at the device limit Add device is disabled and says why', (tester) async {
+    Future<void> show(int count) async {
+      final controller = _Controller(
+        ClipboardSyncState(
+          ready: true,
+          enabled: true,
+          running: true,
+          status: 'Waiting for paired devices',
+          peers: [
+            for (var i = 0; i < count; i++) ClipboardPeer(fingerprint: '$i'.padLeft(64, 'A'), address: '192.0.2.$i:53318', name: 'Device $i'),
+          ],
+        ),
+      );
+      final container = RefenaContainer(overrides: [clipboardSyncProvider.overrideWithNotifier((_) => controller)]);
+      // A fresh tree, so the page reads this container rather than keeping the last one.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        RefenaScope.withContainer(
+          container: container,
+          child: const MaterialApp(home: ClipboardSyncPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final limit = t.clipboardSync.deviceLimitReached(count: ClipboardSyncController.maxPeers);
+    await show(ClipboardSyncController.maxPeers - 1);
+    await tester.scrollUntilVisible(find.text(t.clipboardSync.addDevice), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text(limit), findsNothing);
+    await show(ClipboardSyncController.maxPeers);
+    await tester.scrollUntilVisible(find.text(limit), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text(limit), findsOneWidget);
+    final button = tester.widget<ButtonStyleButton>(
+      find.ancestor(of: find.text(t.clipboardSync.addDevice), matching: find.bySubtype<ButtonStyleButton>()),
+    );
+    expect(button.onPressed, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('offline paired device offers a targeted retry', (tester) async {
     final fingerprint = 'A' * 64;
     final controller = _Controller(

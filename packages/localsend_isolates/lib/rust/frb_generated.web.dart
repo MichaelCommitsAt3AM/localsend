@@ -386,6 +386,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RsClipboardPeer> dco_decode_list_rs_clipboard_peer(dynamic raw);
 
   @protected
+  List<RsClipboardPeerAddress> dco_decode_list_rs_clipboard_peer_address(dynamic raw);
+
+  @protected
   List<RsDeviceChannel> dco_decode_list_rs_device_channel(dynamic raw);
 
   @protected
@@ -487,6 +490,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RsClipboardPeer dco_decode_rs_clipboard_peer(dynamic raw);
+
+  @protected
+  RsClipboardPeerAddress dco_decode_rs_clipboard_peer_address(dynamic raw);
 
   @protected
   RsClipboardUpdate dco_decode_rs_clipboard_update(dynamic raw);
@@ -924,6 +930,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RsClipboardPeer> sse_decode_list_rs_clipboard_peer(SseDeserializer deserializer);
 
   @protected
+  List<RsClipboardPeerAddress> sse_decode_list_rs_clipboard_peer_address(SseDeserializer deserializer);
+
+  @protected
   List<RsDeviceChannel> sse_decode_list_rs_device_channel(SseDeserializer deserializer);
 
   @protected
@@ -1027,6 +1036,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RsClipboardPeer sse_decode_rs_clipboard_peer(SseDeserializer deserializer);
+
+  @protected
+  RsClipboardPeerAddress sse_decode_rs_clipboard_peer_address(SseDeserializer deserializer);
 
   @protected
   RsClipboardUpdate sse_decode_rs_clipboard_update(SseDeserializer deserializer);
@@ -1513,6 +1525,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_rs_clipboard_peer(List<RsClipboardPeer> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_rs_clipboard_peer_address(List<RsClipboardPeerAddress> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_rs_device_channel(List<RsDeviceChannel> self, SseSerializer serializer);
 
   @protected
@@ -1617,6 +1632,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rs_clipboard_peer(RsClipboardPeer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rs_clipboard_peer_address(RsClipboardPeerAddress self, SseSerializer serializer);
 
   @protected
   void sse_encode_rs_clipboard_update(RsClipboardUpdate self, SseSerializer serializer);

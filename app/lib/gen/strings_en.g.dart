@@ -118,6 +118,12 @@ class Translations$clipboardSync$en {
   /// en: 'Clipboard sync active with {devices}'
   String activeWithDevices({required Object devices}) => 'Clipboard sync active with ${devices}';
 
+  /// en: 'Clipboard sync active with {count} devices'
+  String activeWithDeviceCount({required Object count}) => 'Clipboard sync active with ${count} devices';
+
+  /// en: 'Clipboard sharing paused'
+  String get pausedStatus => 'Clipboard sharing paused';
+
   /// en: 'Cannot reach your paired devices. Check that they are awake, on the same network, and have syncing enabled. Some public or guest Wi-Fi networks block communication between devices; try a private Wi-Fi network or personal hotspot.'
   String get networkWarning =>
       'Cannot reach your paired devices. Check that they are awake, on the same network, and have syncing enabled. Some public or guest Wi-Fi networks block communication between devices; try a private Wi-Fi network or personal hotspot.';
@@ -275,6 +281,9 @@ class Translations$clipboardSync$en {
 
   /// en: 'Add device'
   String get addDevice => 'Add device';
+
+  /// en: 'You can pair up to {count} devices. Remove one to add another.'
+  String deviceLimitReached({required Object count}) => 'You can pair up to ${count} devices. Remove one to add another.';
 
   /// en: 'Scan QR code'
   String get scanQr => 'Scan QR code';
@@ -511,6 +520,33 @@ class Translations$clipboardSync$en {
 
   /// en: 'Could not open the link. Try again.'
   String get openLinkFailed => 'Could not open the link. Try again.';
+
+  /// en: 'Pause sharing'
+  String get pause => 'Pause sharing';
+
+  /// en: 'Stop sending and receiving for a while. Pairings stay.'
+  String get pauseSummary => 'Stop sending and receiving for a while. Pairings stay.';
+
+  /// en: 'For 15 minutes'
+  String get pause15Minutes => 'For 15 minutes';
+
+  /// en: 'For 1 hour'
+  String get pause1Hour => 'For 1 hour';
+
+  /// en: 'For 8 hours'
+  String get pause8Hours => 'For 8 hours';
+
+  /// en: 'Until I resume'
+  String get pauseUntilResumed => 'Until I resume';
+
+  /// en: 'Paused until {time}'
+  String pausedUntil({required Object time}) => 'Paused until ${time}';
+
+  /// en: 'Paused until you resume'
+  String get pausedIndefinitely => 'Paused until you resume';
+
+  /// en: 'Resume'
+  String get resume => 'Resume';
 }
 
 // Path: general

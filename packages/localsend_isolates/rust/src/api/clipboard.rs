@@ -17,6 +17,22 @@ pub struct RsClipboardUpdate {
     pub image_png: Option<Vec<u8>>,
     pub origin: Option<String>,
     pub error: Option<String>,
+    pub peer_addresses: Vec<RsClipboardPeerAddress>,
+}
+
+/// Where the runtime last reached a peer (`ip:port`).
+pub struct RsClipboardPeerAddress {
+    pub fingerprint: String,
+    pub address: String,
+}
+
+/// IPv4 addresses of the interfaces that are up. Unlike Dart's
+/// `NetworkInterface.list`, it leaves out Windows adapters that went down.
+pub fn active_ipv4_addresses() -> anyhow::Result<Vec<String>> {
+    Ok(localsend::util::interface::active_ipv4_addresses()?
+        .into_iter()
+        .map(|address| address.to_string())
+        .collect())
 }
 
 #[flutter_rust_bridge::frb(opaque)]
@@ -91,6 +107,14 @@ impl RsClipboardRuntime {
                     .image_png
                     .and_then(|image| base64::engine::general_purpose::STANDARD.decode(image).ok()),
                 error: update.error,
+                peer_addresses: update
+                    .peer_addresses
+                    .into_iter()
+                    .map(|(fingerprint, address)| RsClipboardPeerAddress {
+                        fingerprint,
+                        address: address.to_string(),
+                    })
+                    .collect(),
             })
     }
 

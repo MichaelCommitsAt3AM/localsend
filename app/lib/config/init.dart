@@ -155,9 +155,9 @@ Future<RefenaContainer> preInit(List<String> args) async {
     }
 
     if (startHidden) {
-      unawaited(hideToTray());
+      unawaited(hideToTray(updateSleepState: false));
     } else {
-      unawaited(showFromTray());
+      unawaited(showFromTray(updateSleepState: false));
     }
 
     if (defaultTargetPlatform == TargetPlatform.macOS) {
